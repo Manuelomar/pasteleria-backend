@@ -11,12 +11,12 @@ export class Entrega {
     @PrimaryGeneratedColumn('uuid')
     id: string;
 
-    @Column()
-    proveedorId: string;
+    @Column({ nullable: true })
+    proveedorId: string | null;
 
-    @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
+    @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
     @JoinColumn({ name: 'proveedorId' })
-    proveedor: User;
+    proveedor: User | null;
 
     @Column({ nullable: true })
     sucursalId: string | null;

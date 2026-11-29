@@ -8,6 +8,17 @@ import { VentaItem } from '../../entities/venta-item.entity';
 import { Cliente } from '../../entities/cliente.entity';
 import { PaginationDto, PaginatedResponseDto } from '../../common/dto/pagination.dto';
 import { AuthUser } from '../../common/interfaces/auth-user.interface';
+import { ElectronicInvoicingService } from '../electronic-invoicing/services/electronic-invoicing.service';
+import * as QRCode from 'qrcode';
+
+export interface CreateVentaPayload extends Partial<Venta> {
+  emitElectronicInvoice?: boolean;
+  ecfType?: string | null;
+  buyerTaxId?: string | null;
+  buyerName?: string | null;
+  buyerAddress?: string | null;
+  buyerPhone?: string | null;
+}
 
 @Injectable()
 export class VentasService {
@@ -20,6 +31,7 @@ export class VentasService {
     private readonly ventaItemRepo: Repository<VentaItem>,
     @InjectRepository(Cliente)
     private readonly clienteRepo: Repository<Cliente>,
+    private readonly electronicInvoicingService: ElectronicInvoicingService,
   ) {}
 
   findAll() {
@@ -424,6 +436,19 @@ export class VentasService {
         estadoPago: v.estadoPago,
         montoPagado: Number(v.montoPagado),
         balance: Number(v.balance),
+        isElectronicInvoice: Boolean(v.isElectronicInvoice),
+        ecfType: v.ecfType ?? null,
+        ecfNumber: v.ecfNumber ?? null,
+        ecfStatus: v.ecfStatus ?? null,
+        ecfStatusName: v.ecfStatusName ?? null,
+        ecfStatusMessage: v.ecfStatusMessage ?? null,
+        ecfSecurityCode: v.ecfSecurityCode ?? null,
+        ecfSignedAt: v.ecfSignedAt ?? null,
+        ecfQrUrl: v.ecfQrUrl ?? null,
+        histratosDocumentId: v.histratosDocumentId ?? null,
+        ecfSequenceUsed: v.ecfSequenceUsed ?? null,
+        buyerTaxId: v.buyerTaxId ?? null,
+        buyerName: v.buyerName ?? null,
       };
     });
 
@@ -462,7 +487,36 @@ export class VentasService {
     return this.repo.findOne({ where: { id } });
   }
 
-  async create(data: Partial<Venta>, user?: AuthUser) {
+  async create(payload: CreateVentaPayload, user?: AuthUser) {
+    const {
+      emitElectronicInvoice,
+      ecfType,
+      buyerTaxId,
+      buyerName,
+      buyerAddress,
+      buyerPhone,
+      ...data
+    } = payload;
+    const isPlatformSale =
+      data.metodoPago === 'uberEats' || data.metodoPago === 'pedidosYa';
+    const isElectronicEcf = Boolean(
+      emitElectronicInvoice && (ecfType === '31' || ecfType === '32'),
+    );
+    if (isElectronicEcf && isPlatformSale) {
+      throw new BadRequestException(
+        'Las ventas de UberEats y PedidosYa no emiten comprobante fiscal e-CF desde el sistema.',
+      );
+    }
+    if (isElectronicEcf) {
+      const subtotalValue = Number(data.subtotal || 0);
+      const discountValue = Number(data.descuento || 0);
+      const netBase = Math.max(0, subtotalValue - discountValue);
+      if (netBase > 0 && Number(data.impuesto || 0) <= 0) {
+        throw new BadRequestException(
+          'Los comprobantes electrónicos E31 y E32 requieren aplicar el 18% de ITBIS.',
+        );
+      }
+    }
     if (!data.factura) {
       data.factura = `FAC-${Date.now()}`;
     }
@@ -491,17 +545,29 @@ export class VentasService {
       }
     }
     
-    // Poblar precioCosto antes de guardar
+    // Resolver productoId válido y poblar precioCosto antes de guardar
     if (data.items && data.items.length > 0) {
       for (const item of data.items) {
-        if (item.productoId) {
-          const producto = await this.productoRepo.findOne({ where: { id: item.productoId } });
-          if (producto) {
-            item.precioCosto = Number(producto.precioCosto || 0);
-          } else {
-            item.precioCosto = 0;
+        let producto = item.productoId
+          ? await this.productoRepo.findOne({ where: { id: item.productoId } })
+          : null;
+
+        if (!producto && item.nombre) {
+          const fallbackQb = this.productoRepo
+            .createQueryBuilder('p')
+            .where('TRIM(LOWER(p.nombre)) = TRIM(LOWER(:nombre))', { nombre: item.nombre.trim() })
+            .andWhere('p.proveedorId IS NULL');
+          if (data.sucursalId) {
+            fallbackQb.andWhere('p.sucursalId = :sucursalId', { sucursalId: data.sucursalId });
           }
+          producto = await fallbackQb.orderBy('p.createdAt', 'ASC').getOne();
+        }
+
+        if (producto) {
+          item.productoId = producto.id;
+          item.precioCosto = Number(producto.precioCosto || 0);
         } else {
+          item.productoId = null;
           item.precioCosto = 0;
         }
       }
@@ -527,6 +593,34 @@ export class VentasService {
             await this.productoRepo.save(producto);
           }
         }
+      }
+    }
+
+    if (emitElectronicInvoice && (ecfType === '31' || ecfType === '32')) {
+      try {
+        await this.electronicInvoicingService.emitForSale(
+          savedVenta.id,
+          {
+            ecfType,
+            buyerTaxId: buyerTaxId ?? undefined,
+            buyerName: buyerName ?? undefined,
+            buyerAddress: buyerAddress ?? undefined,
+            buyerPhone: buyerPhone ?? undefined,
+          },
+          user?.id,
+        );
+        const refreshed = await this.findOne(savedVenta.id);
+        return refreshed ?? savedVenta;
+      } catch (error) {
+        const reason =
+          error instanceof Error
+            ? error.message
+            : 'No se pudo emitir el e-CF ante Histratos.';
+        const refreshed = await this.findOne(savedVenta.id);
+        return {
+          ...(refreshed ?? savedVenta),
+          ecfError: reason,
+        };
       }
     }
 
@@ -870,6 +964,19 @@ export class VentasService {
       return `<html><body><h1>Venta no encontrada</h1></body></html>`;
     }
     const formatCurrency = (n: number) => 'RD$ ' + new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+    const hasEcfQr = Boolean(venta.ecfNumber && venta.ecfQrUrl && venta.ecfSecurityCode);
+    const qrDataUrl =
+      hasEcfQr && venta.ecfQrUrl
+        ? await QRCode.toDataURL(venta.ecfQrUrl).catch(() => null)
+        : null;
+    const ecfTitle =
+      venta.ecfType === '31'
+        ? 'FACTURA DE CRÉDITO FISCAL ELECTRÓNICA (E31)'
+        : venta.ecfType === '32'
+          ? 'FACTURA DE CONSUMO ELECTRÓNICA (E32)'
+          : venta.ecfType === '34'
+            ? 'NOTA DE CRÉDITO ELECTRÓNICA (E34)'
+            : null;
     
     return `<!DOCTYPE html>
 <html lang="es">
@@ -917,6 +1024,9 @@ export class VentasService {
   </div>
   
   <div class="info">
+    ${ecfTitle ? `<div style="font-weight:bold;margin-bottom:4px;">${ecfTitle}</div>` : ''}
+    ${venta.ecfNumber ? `<div><b>e-NCF:</b> ${venta.ecfNumber}</div>` : ''}
+    ${venta.ecfType === '31' && venta.ecfSequenceExpiresAt ? `<div><b>Válida hasta:</b> ${new Date(venta.ecfSequenceExpiresAt).toLocaleDateString('es-DO')}</div>` : ''}
     <div><b>Factura:</b> ${venta.factura}</div>
     <div><b>Fecha:</b> ${
       (() => {
@@ -932,7 +1042,8 @@ export class VentasService {
         }).replace(',', '');
       })()
     }</div>
-    <div><b>Cliente:</b> ${venta.cliente?.nombre || venta.clienteNombre || 'Consumidor Final'}</div>
+    <div><b>Cliente:</b> ${venta.buyerName || venta.cliente?.businessName || venta.cliente?.nombre || venta.clienteNombre || 'Consumidor Final'}</div>
+    ${venta.buyerTaxId || venta.cliente?.taxId ? `<div><b>RNC/Cédula:</b> ${venta.buyerTaxId || venta.cliente?.taxId}</div>` : ''}
   </div>
   
   <div class="separator"></div>
@@ -1001,6 +1112,13 @@ export class VentasService {
     </table>
   </div>
   
+  ${hasEcfQr ? `
+  <div class="separator"></div>
+  <div class="text-center" style="margin: 8px 0;">
+    ${qrDataUrl ? `<img src="${qrDataUrl}" alt="QR DGII" style="width: 140px; height: 140px; margin: 0 auto 6px auto;" />` : ''}
+    <div style="font-size: 11px;"><b>Código de Seguridad:</b> ${venta.ecfSecurityCode}</div>
+    ${venta.ecfSignedAt ? `<div style="font-size: 10px;"><b>Fecha Firma:</b> ${new Date(venta.ecfSignedAt).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(',', '')}</div>` : ''}
+  </div>` : ''}
   <div class="footer text-center">
     <p>¡Gracias por su compra!<br>Favor conservar su factura.<br>Dulce o Salado, siempre el mejor sabor.</p>
   </div>

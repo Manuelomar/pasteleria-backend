@@ -63,8 +63,8 @@ export class CreateEntregaDto {
 
 export class IngresoRapidoDto {
     @IsString()
-    @IsNotEmpty()
-    proveedorId: string;
+    @IsOptional()
+    proveedorId?: string | null;
 
     @IsString()
     @IsNotEmpty()
@@ -112,9 +112,12 @@ export class EntregasService {
             throw new NotFoundException('Sucursal no encontrada');
         }
 
-        const proveedor = await this.userRepository.findOne({ where: { id: dto.proveedorId } });
-        if (!proveedor) {
-            throw new NotFoundException('Proveedor no encontrado');
+        const normalizedProveedorId = dto.proveedorId?.trim() || null;
+        if (normalizedProveedorId) {
+            const proveedor = await this.userRepository.findOne({ where: { id: normalizedProveedorId } });
+            if (!proveedor) {
+                throw new NotFoundException('Proveedor no encontrado');
+            }
         }
 
         // Producto de referencia
@@ -160,10 +163,12 @@ export class EntregasService {
         }
 
         // Buscar producto del proveedor si existe en su catálogo con coincidencia flexible
-        const prodProv = await this.productoRepository.createQueryBuilder('p')
-            .where('TRIM(LOWER(p.nombre)) = TRIM(LOWER(:nombre))', { nombre: trimmedName })
-            .andWhere('p.proveedorId = :provId', { provId: dto.proveedorId })
-            .getOne();
+        const prodProv = normalizedProveedorId
+            ? await this.productoRepository.createQueryBuilder('p')
+                .where('TRIM(LOWER(p.nombre)) = TRIM(LOWER(:nombre))', { nombre: trimmedName })
+                .andWhere('p.proveedorId = :provId', { provId: normalizedProveedorId })
+                .getOne()
+            : null;
 
         // Determinar costo unitario
         let costoUnitario = Number(dto.precioCosto);
@@ -223,7 +228,7 @@ export class EntregasService {
         const estadoPago: EstadoPagoEntrega = dto.estadoPago || 'pendiente_pago';
 
         const entrega = this.entregaRepository.create({
-            proveedorId: dto.proveedorId,
+            proveedorId: normalizedProveedorId,
             sucursalId: dto.sucursalId,
             fechaPrevista: fechaHoy,
             fechaReal: fechaHoy,
@@ -455,10 +460,14 @@ export class EntregasService {
         for (const item of entrega.items) {
             let prodProv = item.producto;
             if (!prodProv && item.nombre) {
-                prodProv = await this.productoRepository.createQueryBuilder('p')
-                    .where('TRIM(LOWER(p.nombre)) = TRIM(LOWER(:nombre))', { nombre: item.nombre.trim() })
-                    .andWhere('p.proveedorId = :provId', { provId: entrega.proveedorId })
-                    .getOne();
+                const prodQuery = this.productoRepository.createQueryBuilder('p')
+                    .where('TRIM(LOWER(p.nombre)) = TRIM(LOWER(:nombre))', { nombre: item.nombre.trim() });
+                if (entrega.proveedorId) {
+                    prodQuery.andWhere('p.proveedorId = :provId', { provId: entrega.proveedorId });
+                } else {
+                    prodQuery.andWhere('p.proveedorId IS NULL');
+                }
+                prodProv = await prodQuery.getOne();
                 if (prodProv) {
                     item.producto = prodProv;
                     item.productoId = prodProv.id;

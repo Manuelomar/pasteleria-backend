@@ -7,8 +7,13 @@ import { VentaItem } from '../../entities/venta-item.entity';
 import { Producto } from '../../entities/producto.entity';
 import { Cliente } from '../../entities/cliente.entity';
 
+import { ElectronicInvoicingModule } from '../electronic-invoicing/electronic-invoicing.module';
+
 @Module({
-  imports: [TypeOrmModule.forFeature([Venta, VentaItem, Producto, Cliente])],
+  imports: [
+    TypeOrmModule.forFeature([Venta, VentaItem, Producto, Cliente]),
+    ElectronicInvoicingModule,
+  ],
   controllers: [VentasController],
   providers: [VentasService],
 })

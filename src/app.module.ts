@@ -19,6 +19,7 @@ import { ReportesModule } from './modules/reportes/reportes.module';
 import { CategoriasModule } from './modules/categorias/categorias.module';
 import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
 import { SucursalesModule } from './modules/sucursales/sucursales.module';
+import { ElectronicInvoicingModule } from './modules/electronic-invoicing/electronic-invoicing.module';
 
 @Module({
     imports: [
@@ -57,6 +58,7 @@ import { SucursalesModule } from './modules/sucursales/sucursales.module';
         CategoriasModule,
         SolicitudesModule,
         SucursalesModule,
+        ElectronicInvoicingModule,
     ],
     controllers: [],
     providers: [

@@ -36,6 +36,15 @@ export class Cliente {
     totalPagado: number;
 
     @Column({ nullable: true })
+    taxId: string;
+
+    @Column({ type: 'varchar', length: 20, nullable: true })
+    taxIdType: 'RNC' | 'CEDULA' | 'PASAPORTE';
+
+    @Column({ nullable: true })
+    businessName: string;
+
+    @Column({ nullable: true })
     ultimoPago: string; // ISO date string
 
     @CreateDateColumn()

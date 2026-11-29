@@ -24,7 +24,9 @@ export class ClientesService {
     if (search) {
       queryBuilder.where('cliente.nombre ILIKE :search', { search: `%${search}%` })
                   .orWhere('cliente.telefono ILIKE :search', { search: `%${search}%` })
-                  .orWhere('cliente.email ILIKE :search', { search: `%${search}%` });
+                  .orWhere('cliente.email ILIKE :search', { search: `%${search}%` })
+                  .orWhere('cliente.taxId ILIKE :search', { search: `%${search}%` })
+                  .orWhere('cliente.businessName ILIKE :search', { search: `%${search}%` });
     }
 
     queryBuilder.orderBy('cliente.createdAt', 'DESC');

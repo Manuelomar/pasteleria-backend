@@ -15,11 +15,11 @@ export class VentaItem {
     venta: Venta;
 
     @Column({ nullable: true })
-    productoId: string;
+    productoId: string | null;
 
     @ManyToOne(() => Producto, { nullable: true, onDelete: 'SET NULL' })
     @JoinColumn({ name: 'productoId' })
-    producto: Producto;
+    producto: Producto | null;
 
     @Column()
     nombre: string;
