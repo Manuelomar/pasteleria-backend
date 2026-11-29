@@ -3,6 +3,7 @@ export const reporteProveedorTemplate = `
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Reporte de Proveedores</title>
     <style>
         body {
@@ -111,6 +112,23 @@ export const reporteProveedorTemplate = `
         @page {
             margin: 0;
         }
+        /* Responsive: la tabla hace scroll horizontal dentro de su contenedor */
+        html { -webkit-text-size-adjust: 100%; }
+        .container { box-sizing: border-box; width: 100%; }
+        .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 30px; }
+        .table-wrap table { margin-bottom: 0; min-width: 640px; }
+        @media (max-width: 640px) {
+            body { padding: 8px; }
+            .container { padding: 16px; }
+            .header h1 { font-size: 20px; }
+            .header p { font-size: 12px; }
+            .filters-info { font-size: 12px; padding: 10px; }
+            th, td { padding: 8px 10px; font-size: 12px; }
+        }
+        @media print {
+            .table-wrap { overflow: visible; }
+            .table-wrap table { min-width: 0; }
+        }
         @media print {
             body { 
                 background-color: #fff; 
@@ -142,7 +160,7 @@ export const reporteProveedorTemplate = `
         </div>
 
         <% if (entregas && entregas.length > 0) { %>
-            <table>
+            <div class="table-wrap"><table>
                 <thead>
                     <tr>
                         <th>Fecha</th>
@@ -197,7 +215,7 @@ export const reporteProveedorTemplate = `
                         <td class="text-right"><%= 'RD$ ' + new Intl.NumberFormat('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(granTotal) %></td>
                     </tr>
                 </tfoot>
-            </table>
+            </table></div>
         <% } else { %>
             <div class="no-data">
                 No se encontraron entregas con los filtros especificados.
@@ -217,6 +235,7 @@ export const reporteGananciasTemplate = `
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Reporte de Ganancias</title>
     <style>
         body {
@@ -312,6 +331,23 @@ export const reporteGananciasTemplate = `
         @page {
             margin: 0;
         }
+        /* Responsive: la tabla hace scroll horizontal dentro de su contenedor */
+        html { -webkit-text-size-adjust: 100%; }
+        .container { box-sizing: border-box; width: 100%; }
+        .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 30px; }
+        .table-wrap table { margin-bottom: 0; min-width: 640px; }
+        @media (max-width: 640px) {
+            body { padding: 8px; }
+            .container { padding: 16px; }
+            .header h1 { font-size: 20px; }
+            .header p { font-size: 12px; }
+            .filters-info { font-size: 12px; padding: 10px; }
+            th, td { padding: 8px 10px; font-size: 12px; }
+        }
+        @media print {
+            .table-wrap { overflow: visible; }
+            .table-wrap table { min-width: 0; }
+        }
         @media print {
             body { 
                 background-color: #fff; 
@@ -343,7 +379,7 @@ export const reporteGananciasTemplate = `
                 No hay ventas en este rango de fechas.
             </div>
         <% } else { %>
-            <table>
+            <div class="table-wrap"><table>
                 <thead>
                     <tr>
                         <th>Fecha</th>
@@ -413,7 +449,7 @@ export const reporteGananciasTemplate = `
                         </td>
                     </tr>
                 </tfoot>
-            </table>
+            </table></div>
         <% } %>
 
         <div class="footer">
@@ -428,6 +464,7 @@ export const reporteVentasTemplate = `
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Reporte de Ventas</title>
     <style>
         body {
@@ -522,6 +559,23 @@ export const reporteVentasTemplate = `
         @page {
             margin: 0;
         }
+        /* Responsive: la tabla hace scroll horizontal dentro de su contenedor */
+        html { -webkit-text-size-adjust: 100%; }
+        .container { box-sizing: border-box; width: 100%; }
+        .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 30px; }
+        .table-wrap table { margin-bottom: 0; min-width: 640px; }
+        @media (max-width: 640px) {
+            body { padding: 8px; }
+            .container { padding: 16px; }
+            .header h1 { font-size: 20px; }
+            .header p { font-size: 12px; }
+            .filters-info { font-size: 12px; padding: 10px; }
+            th, td { padding: 8px 10px; font-size: 12px; }
+        }
+        @media print {
+            .table-wrap { overflow: visible; }
+            .table-wrap table { min-width: 0; }
+        }
         @media print {
             body { 
                 background-color: #fff; 
@@ -551,7 +605,7 @@ export const reporteVentasTemplate = `
         </div>
 
         <% if (ventas && ventas.length > 0) { %>
-            <table>
+            <div class="table-wrap"><table>
                 <thead>
                     <tr>
                         <th>Fecha</th>
@@ -611,7 +665,7 @@ export const reporteVentasTemplate = `
                         <td class="text-right"><%= 'RD$ ' + new Intl.NumberFormat('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(granTotal) %></td>
                     </tr>
                 </tfoot>
-            </table>
+            </table></div>
         <% } else { %>
             <div class="no-data">
                 No se encontraron ventas con los filtros especificados.
@@ -631,6 +685,7 @@ export const reporteCostosTemplate = `
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Reporte de Costos</title>
     <style>
         body {
@@ -711,6 +766,23 @@ export const reporteCostosTemplate = `
         @page {
             margin: 0;
         }
+        /* Responsive: la tabla hace scroll horizontal dentro de su contenedor */
+        html { -webkit-text-size-adjust: 100%; }
+        .container { box-sizing: border-box; width: 100%; }
+        .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 30px; }
+        .table-wrap table { margin-bottom: 0; min-width: 640px; }
+        @media (max-width: 640px) {
+            body { padding: 8px; }
+            .container { padding: 16px; }
+            .header h1 { font-size: 20px; }
+            .header p { font-size: 12px; }
+            .filters-info { font-size: 12px; padding: 10px; }
+            th, td { padding: 8px 10px; font-size: 12px; }
+        }
+        @media print {
+            .table-wrap { overflow: visible; }
+            .table-wrap table { min-width: 0; }
+        }
         @media print {
             body { 
                 background-color: #fff; 
@@ -742,7 +814,7 @@ export const reporteCostosTemplate = `
                 No hay ventas en este rango de fechas.
             </div>
         <% } else { %>
-            <table>
+            <div class="table-wrap"><table>
                 <thead>
                     <tr>
                         <th>Fecha</th>
@@ -789,7 +861,7 @@ export const reporteCostosTemplate = `
                         <td class="text-right"><%= 'RD$ ' + new Intl.NumberFormat('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(granCostos) %></td>
                     </tr>
                 </tfoot>
-            </table>
+            </table></div>
         <% } %>
 
         <div class="footer">
