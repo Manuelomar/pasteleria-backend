@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, IsNull, ILike } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Entrega, EstadoEntrega, EstadoPagoEntrega } from '../../entities/entrega.entity';
 import { EntregaItem } from '../../entities/entrega-item.entity';
 import { Producto } from '../../entities/producto.entity';
@@ -40,6 +40,10 @@ export class UpdateEntregaItemsDto {
     @ValidateNested({ each: true })
     @Type(() => UpdateEntregaItemDto)
     items: UpdateEntregaItemDto[];
+
+    @IsString()
+    @IsOptional()
+    proveedorId?: string;
 }
 
 export class CreateEntregaDto {
@@ -532,22 +536,43 @@ export class EntregasService {
                 await this.productoRepository.save(internalProd);
             }
 
-            // Deduct from provider
-            if (prodProv.contable !== false) {
-                prodProv.cantidad = Math.max(0, prodProv.cantidad - item.cantidad);
-                if (prodProv.cantidad <= 0) {
-                    prodProv.disponible = false;
-                } else {
-                    prodProv.disponible = true;
-                }
-            } else {
-                prodProv.cantidad = Math.max(0, prodProv.cantidad - item.cantidad);
+            // Deduct from provider only when the product belongs to that provider
+            if (prodProv.proveedorId === entrega.proveedorId) {
+                await this.adjustProductStock(prodProv, -item.cantidad);
             }
-            await this.productoRepository.save(prodProv);
         }
 
         entrega.agregadoAlStock = true;
         return this.entregaRepository.save(entrega);
+    }
+
+    private async findInternalProductByName(nombre: string, sucursalId: string | null): Promise<Producto | null> {
+        const qb = this.productoRepository.createQueryBuilder('p')
+            .where('TRIM(LOWER(p.nombre)) = TRIM(LOWER(:nombre))', { nombre: nombre.trim() })
+            .andWhere('p.proveedorId IS NULL');
+        if (sucursalId) {
+            qb.andWhere('p.sucursalId = :sucursalId', { sucursalId });
+        } else {
+            qb.andWhere('p.sucursalId IS NULL');
+        }
+        return qb.orderBy('p.createdAt', 'ASC').getOne();
+    }
+
+    private async findProviderProductByName(nombre: string, proveedorId: string): Promise<Producto | null> {
+        return this.productoRepository.createQueryBuilder('p')
+            .where('TRIM(LOWER(p.nombre)) = TRIM(LOWER(:nombre))', { nombre: nombre.trim() })
+            .andWhere('p.proveedorId = :provId', { provId: proveedorId })
+            .getOne();
+    }
+
+    private async adjustProductStock(producto: Producto, delta: number): Promise<void> {
+        producto.cantidad = Math.max(0, (producto.cantidad || 0) + delta);
+        if (producto.contable !== false) {
+            producto.disponible = producto.cantidad > 0;
+        } else if (producto.cantidad > 0) {
+            producto.disponible = true;
+        }
+        await this.productoRepository.save(producto);
     }
 
     async updateItems(id: string, updateItemsDto: UpdateEntregaItemsDto) {
@@ -559,10 +584,10 @@ export class EntregasService {
             throw new NotFoundException('Entrega no encontrada');
         }
         if (entrega.estadoPago === 'pagado') {
-            throw new BadRequestException('No se pueden modificar los artículos de una entrega que ya fue pagada.');
+            throw new BadRequestException('No se pueden modificar los artículos ni el proveedor de una entrega que ya fue pagada.');
         }
         if (!updateItemsDto.items || updateItemsDto.items.length === 0) {
-            throw new BadRequestException('La entrega debe contener al menos un producto. Si deseas eliminarla por completo, utiliza la opción descartar.');
+            throw new BadRequestException('La entrega debe contener al menos un producto. Si deseas eliminarla por completo, utiliza la opción borrar entrega.');
         }
 
         // Validar cantidades positivas
@@ -572,7 +597,24 @@ export class EntregasService {
             }
         }
 
-        // Si ya fue agregada al stock, ajustamos la diferencia en inventario
+        const oldProveedorId = entrega.proveedorId;
+        const requestedProveedorId = updateItemsDto.proveedorId?.trim();
+        const newProveedorId = requestedProveedorId || oldProveedorId;
+        const providerChanged = newProveedorId !== oldProveedorId;
+
+        let newProveedor = entrega.proveedor;
+        if (providerChanged) {
+            const foundProveedor = await this.userRepository.findOne({ where: { id: newProveedorId } });
+            if (!foundProveedor || foundProveedor.eliminado || foundProveedor.activo === false) {
+                throw new NotFoundException('Proveedor no encontrado o inactivo');
+            }
+            if (foundProveedor.role !== 'proveedor' && !foundProveedor.isProvider) {
+                throw new BadRequestException('El usuario seleccionado no es un proveedor válido');
+            }
+            newProveedor = foundProveedor;
+        }
+
+        // Si ya fue agregada al stock, ajustamos diferencias en inventario interno y de proveedores
         if (entrega.agregadoAlStock) {
             for (const oldItem of entrega.items) {
                 const matchedNewItem = updateItemsDto.items.find(
@@ -581,36 +623,51 @@ export class EntregasService {
                 const newCantidad = matchedNewItem ? Number(matchedNewItem.cantidad) : 0;
                 const oldCantidad = Number(oldItem.cantidad);
                 const diff = newCantidad - oldCantidad; // Negativo si se redujo o eliminó
+                const productName = oldItem.nombre?.trim() || oldItem.producto?.nombre?.trim();
 
-                if (diff !== 0) {
-                    // 1. Ajustar producto interno
-                    const productName = oldItem.nombre?.trim() || oldItem.producto?.nombre?.trim();
+                if (diff !== 0 && productName) {
+                    // 1. Ajustar producto interno en la sucursal de la entrega
+                    const internalProd = await this.findInternalProductByName(productName, entrega.sucursalId ?? null);
+                    if (internalProd) {
+                        await this.adjustProductStock(internalProd, diff);
+                    }
+                }
+
+                // 2. Ajustar producto del proveedor anterior
+                let prodProvOld: Producto | null =
+                    oldItem.producto && oldItem.producto.proveedorId === oldProveedorId
+                        ? oldItem.producto
+                        : null;
+                if (!prodProvOld && productName) {
+                    prodProvOld = await this.findProviderProductByName(productName, oldProveedorId);
+                }
+
+                if (prodProvOld) {
+                    if (providerChanged) {
+                        // El proveedor anterior no realizó esta entrega: devolver toda su cantidad previa
+                        await this.adjustProductStock(prodProvOld, oldCantidad);
+                    } else if (diff !== 0) {
+                        await this.adjustProductStock(prodProvOld, -diff);
+                    }
+                }
+            }
+
+            // Si cambió el proveedor, descontar las cantidades resultantes al nuevo proveedor
+            if (providerChanged) {
+                for (const newItemDto of updateItemsDto.items) {
+                    const matchedOldItem = entrega.items.find(
+                        oldItem => (oldItem.productoId && newItemDto.productoId === oldItem.productoId) || (oldItem.id && newItemDto.id === oldItem.id)
+                    );
+                    let productName = matchedOldItem?.nombre?.trim() || matchedOldItem?.producto?.nombre?.trim();
+                    if (!productName && newItemDto.productoId) {
+                        const refProd = await this.productoRepository.findOne({ where: { id: newItemDto.productoId } });
+                        productName = refProd?.nombre?.trim();
+                    }
                     if (productName) {
-                        const internalProd = await this.productoRepository.findOne({
-                            where: { nombre: ILike(productName), proveedorId: IsNull() }
-                        });
-                        if (internalProd) {
-                            internalProd.cantidad = Math.max(0, internalProd.cantidad + diff);
-                            if (internalProd.cantidad === 0 && internalProd.contable !== false) {
-                                internalProd.disponible = false;
-                            } else if (internalProd.cantidad > 0) {
-                                internalProd.disponible = true;
-                            }
-                            await this.productoRepository.save(internalProd);
+                        const prodProvNew = await this.findProviderProductByName(productName, newProveedorId);
+                        if (prodProvNew) {
+                            await this.adjustProductStock(prodProvNew, -Number(newItemDto.cantidad));
                         }
-                    }
-
-                    // 2. Ajustar producto del proveedor (devolver al inventario del proveedor si se quitó)
-                    let prodProv = oldItem.producto;
-                    if (!prodProv && oldItem.productoId) {
-                        prodProv = await this.productoRepository.findOne({ where: { id: oldItem.productoId } });
-                    }
-                    if (prodProv) {
-                        prodProv.cantidad = Math.max(0, prodProv.cantidad - diff);
-                        if (prodProv.cantidad > 0) {
-                            prodProv.disponible = true;
-                        }
-                        await this.productoRepository.save(prodProv);
                     }
                 }
             }
@@ -620,35 +677,54 @@ export class EntregasService {
         let totalCosto = 0;
         const newItems: EntregaItem[] = [];
 
-        // Mapear items antiguos por productoId
         const oldItemsByProdId = new Map<string, EntregaItem>();
+        const oldItemsById = new Map<string, EntregaItem>();
         for (const item of entrega.items) {
             if (item.productoId) {
                 oldItemsByProdId.set(item.productoId, item);
             }
+            if (item.id) {
+                oldItemsById.set(item.id, item);
+            }
         }
 
         for (const itemDto of updateItemsDto.items) {
-            const producto = await this.productoRepository.findOne({ where: { id: itemDto.productoId } });
-            if (!producto) {
+            const existingItem = (itemDto.id ? oldItemsById.get(itemDto.id) : undefined) || oldItemsByProdId.get(itemDto.productoId);
+            const producto = itemDto.productoId
+                ? await this.productoRepository.findOne({ where: { id: itemDto.productoId } })
+                : null;
+            if (!producto && !existingItem) {
                 throw new NotFoundException(`Producto ${itemDto.productoId} no encontrado`);
             }
 
-            const precioCosto = Number(producto.precioCosto || 0);
+            const itemName = producto?.nombre || existingItem?.nombre || 'Producto';
+            const precioCosto = existingItem
+                ? Number(existingItem.precioCosto ?? producto?.precioCosto ?? 0)
+                : Number(producto?.precioCosto || 0);
             const cantidad = Number(itemDto.cantidad);
             totalCosto += precioCosto * cantidad;
 
-            const existingItem = oldItemsByProdId.get(producto.id);
+            let targetProductoId: string | null = producto?.id ?? existingItem?.productoId ?? null;
+            if (providerChanged && itemName) {
+                const prodProvNew = await this.findProviderProductByName(itemName, newProveedorId);
+                if (prodProvNew) {
+                    targetProductoId = prodProvNew.id;
+                }
+            }
+
             if (existingItem) {
                 existingItem.cantidad = cantidad;
                 existingItem.precioCosto = precioCosto;
-                existingItem.nombre = producto.nombre;
+                existingItem.nombre = itemName;
+                if (targetProductoId) {
+                    existingItem.productoId = targetProductoId;
+                }
                 newItems.push(existingItem);
-            } else {
+            } else if (targetProductoId) {
                 const newItem = this.entregaItemRepository.create({
                     entregaId: entrega.id,
-                    productoId: producto.id,
-                    nombre: producto.nombre,
+                    productoId: targetProductoId,
+                    nombre: itemName,
                     cantidad,
                     precioCosto
                 });
@@ -657,31 +733,78 @@ export class EntregasService {
         }
 
         // Eliminar de BD los items que fueron quitados de la entrega
-        const newProductIds = new Set(updateItemsDto.items.map(i => i.productoId));
-        const itemsToRemove = entrega.items.filter(item => !newProductIds.has(item.productoId));
+        const keptIds = new Set(newItems.map(i => i.id).filter(Boolean));
+        const keptProdIds = new Set(newItems.map(i => i.productoId).filter(Boolean));
+        const itemsToRemove = entrega.items.filter(
+            item => !(item.id && keptIds.has(item.id)) && !(item.productoId && keptProdIds.has(item.productoId))
+        );
         if (itemsToRemove.length > 0) {
             await this.entregaItemRepository.remove(itemsToRemove);
         }
 
-        // Guardar items y entrega con total recalculado
+        // Guardar items y entrega con proveedor y total actualizados
         await this.entregaItemRepository.save(newItems);
+        entrega.proveedorId = newProveedorId;
+        entrega.proveedor = newProveedor;
         entrega.totalCosto = totalCosto;
         entrega.items = newItems;
         await this.entregaRepository.save(entrega);
 
         return this.entregaRepository.findOne({
             where: { id: entrega.id },
-            relations: ['proveedor', 'items', 'items.producto']
+            relations: ['proveedor', 'sucursal', 'items', 'items.producto']
         });
     }
 
-    async remove(id: string) {
-        const entrega = await this.entregaRepository.findOne({ where: { id }});
+    async remove(id: string, user?: AuthUser) {
+        const entrega = await this.entregaRepository.findOne({
+            where: { id },
+            relations: ['items', 'items.producto']
+        });
         if (!entrega) throw new NotFoundException('Entrega no encontrada');
-        if (entrega.agregadoAlStock) {
-            throw new BadRequestException('No se puede descartar una entrega que ya fue agregada al stock');
+
+        const isAdmin = !user || user.role === 'admin' || user.role === 'superadmin';
+        if (!isAdmin) {
+            if (entrega.proveedorId !== user.id) {
+                throw new ForbiddenException('No tienes permiso para eliminar esta entrega');
+            }
+            if (entrega.agregadoAlStock) {
+                throw new BadRequestException('Solo un administrador puede eliminar una entrega que ya fue agregada al stock');
+            }
+            if (entrega.estadoPago === 'pagado') {
+                throw new BadRequestException('Solo un administrador puede eliminar una entrega que ya fue pagada');
+            }
         }
-        await this.entregaRepository.remove(entrega);
-        return { message: 'Entrega descartada correctamente' };
+
+        // Si ya fue añadida al inventario, revertimos el stock en tienda y en catálogo del proveedor
+        if (entrega.agregadoAlStock) {
+            for (const item of entrega.items) {
+                const productName = item.nombre?.trim() || item.producto?.nombre?.trim();
+                const qty = Number(item.cantidad || 0);
+                if (!productName || qty <= 0) continue;
+
+                const internalProd = await this.findInternalProductByName(productName, entrega.sucursalId ?? null);
+                if (internalProd) {
+                    await this.adjustProductStock(internalProd, -qty);
+                }
+
+                let prodProv: Producto | null =
+                    item.producto && item.producto.proveedorId === entrega.proveedorId
+                        ? item.producto
+                        : null;
+                if (!prodProv) {
+                    prodProv = await this.findProviderProductByName(productName, entrega.proveedorId);
+                }
+                if (prodProv) {
+                    await this.adjustProductStock(prodProv, qty);
+                }
+            }
+        }
+
+        if (entrega.items && entrega.items.length > 0) {
+            await this.entregaItemRepository.remove(entrega.items);
+        }
+        await this.entregaRepository.delete(entrega.id);
+        return { message: 'Entrega eliminada correctamente' };
     }
 }

@@ -70,8 +70,12 @@ export class EntregasController {
     @Patch(':id/items')
     updateItems(
         @Param('id') id: string,
-        @Body() updateItemsDto: UpdateEntregaItemsDto
+        @Body() updateItemsDto: UpdateEntregaItemsDto,
+        @Request() req: RequestWithUser,
     ) {
+        if (req.user?.role !== 'admin' && req.user?.role !== 'superadmin') {
+            throw new ForbiddenException('Solo administradores pueden modificar entregas');
+        }
         return this.entregasService.updateItems(id, updateItemsDto);
     }
 
@@ -81,7 +85,7 @@ export class EntregasController {
     }
 
     @Delete(':id')
-    remove(@Param('id') id: string) {
-        return this.entregasService.remove(id);
+    remove(@Param('id') id: string, @Request() req: RequestWithUser) {
+        return this.entregasService.remove(id, req.user);
     }
 }
