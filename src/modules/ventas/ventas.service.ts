@@ -875,6 +875,7 @@ export class VentasService {
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Factura ${venta.factura}</title>
   <style>
     @page {
@@ -890,10 +891,13 @@ export class VentasService {
       font-family: 'Courier New', Courier, monospace;
       font-size: 12px;
       line-height: 1.4;
-      width: 280px;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 280px;
       margin: 0 auto;
       padding: 10px;
       color: #000;
+      overflow-wrap: anywhere;
     }
     .text-center { text-align: center; }
     .text-right { text-align: right; }
