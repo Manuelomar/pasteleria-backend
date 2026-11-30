@@ -102,7 +102,7 @@ export class SeedService implements OnApplicationBootstrap {
             { nombre: 'Salados', tipo: 'salado' },
             { nombre: 'Bebidas', tipo: 'bebida' },
             { nombre: 'Bizcochos', tipo: 'dulce' },
-            { nombre: 'Combos', tipo: 'dulce' },
+            { nombre: 'Combos', tipo: 'combo' },
         ];
 
         for (const cat of defaultCategorias) {
@@ -110,6 +110,10 @@ export class SeedService implements OnApplicationBootstrap {
             if (!existing) {
                 await this.categoriasService.create(cat);
                 console.log(`Default category created: ${cat.nombre} (${cat.tipo})`);
+            } else if (existing.tipo !== cat.tipo) {
+                existing.tipo = cat.tipo;
+                await this.dataSource.getRepository('Categoria').save(existing);
+                console.log(`Default category updated: ${cat.nombre} (${cat.tipo})`);
             }
         }
 

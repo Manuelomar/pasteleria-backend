@@ -1,7 +1,7 @@
 import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
 import { Sucursal } from './sucursal.entity';
 
-export type TipoProducto = 'dulce' | 'salado' | 'bebida' | 'material';
+export type TipoProducto = 'dulce' | 'salado' | 'bebida' | 'material' | 'combo';
 
 @Entity('productos')
 export class Producto {
@@ -14,7 +14,7 @@ export class Producto {
     @Column()
     categoria: string;
 
-    @Column({ type: 'enum', enum: ['dulce', 'salado', 'bebida', 'material'], default: 'dulce' })
+    @Column({ type: 'enum', enum: ['dulce', 'salado', 'bebida', 'material', 'combo'], default: 'dulce' })
     tipo: TipoProducto;
 
     @Column({ nullable: true })
